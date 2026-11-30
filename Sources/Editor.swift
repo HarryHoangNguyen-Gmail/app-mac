@@ -277,6 +277,20 @@ enum AnnotationSelfTest {
             return false
         }
         guard viewDrawsScaledStroke() else { return false }
+        let control = CGEventFlags.maskControl
+        guard CtrlKeyRewrite.shouldRewrite(keyCode: CtrlKeyRewrite.keyC, flags: control, skipApp: false),
+              CtrlKeyRewrite.shouldRewrite(keyCode: CtrlKeyRewrite.keyV, flags: control, skipApp: false),
+              !CtrlKeyRewrite.shouldRewrite(keyCode: CtrlKeyRewrite.keyC, flags: control.union(.maskShift), skipApp: false),
+              !CtrlKeyRewrite.shouldRewrite(keyCode: CtrlKeyRewrite.keyC, flags: control, skipApp: true)
+        else {
+            fputs("SELFTEST_FAIL ctrl rewrite\n", stderr)
+            return false
+        }
+        let rewritten = CtrlKeyRewrite.commandFlags(replacing: control)
+        guard rewritten.contains(.maskCommand), !rewritten.contains(.maskControl) else {
+            fputs("SELFTEST_FAIL ctrl flags\n", stderr)
+            return false
+        }
         fputs("SELFTEST_OK\n", stderr)
         return true
     }

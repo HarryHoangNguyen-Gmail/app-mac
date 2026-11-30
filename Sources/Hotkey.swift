@@ -172,6 +172,7 @@ final class HotkeyCenter {
     private var hotKey: EventHotKeyRef?
     private var handlerInstalled = false
     private var suspended = false
+    private var armed = true
 
     private let defaultsKeyCode = "markshot.hotkey.keyCode"
     private let defaultsModifiers = "markshot.hotkey.modifiers"
@@ -188,8 +189,19 @@ final class HotkeyCenter {
         }
     }
 
+    func setArmed(_ armed: Bool) {
+        self.armed = armed
+        guard handlerInstalled else { return }
+        if armed, !suspended {
+            _ = register(current)
+        } else if !armed {
+            unregister()
+        }
+    }
+
     func start() {
         installHandler()
+        guard armed else { return }
         if register(current) {
             debugLog("HOTKEY_OK \(current.displayString)")
             return
@@ -212,6 +224,7 @@ final class HotkeyCenter {
     @discardableResult
     func resume() -> Bool {
         suspended = false
+        guard armed else { return true }
         if register(current) { return true }
         current = .default
         UserDefaults.standard.set(Int(current.keyCode), forKey: defaultsKeyCode)
@@ -254,7 +267,7 @@ final class HotkeyCenter {
     @discardableResult
     private func register(_ config: HotkeyConfig) -> Bool {
         unregister()
-        if suspended { return true }
+        if suspended || !armed { return true }
         var ref: EventHotKeyRef?
         let id = EventHotKeyID(signature: 0x4D6B5368, id: 1)
         let status = RegisterEventHotKey(

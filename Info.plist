@@ -28,6 +28,8 @@
 	<true/>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>MarkShot cần quyền ghi màn hình để chụp vùng bạn chọn và chú thích.</string>
+	<key>NSAccessibilityUsageDescription</key>
+	<string>MarkShot dùng quyền Điều khiển để đổi Ctrl+C và Ctrl+V thành chép và dán trên toàn hệ thống.</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 </dict>

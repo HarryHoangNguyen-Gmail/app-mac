@@ -47,19 +47,34 @@ final class Session: NSObject {
     private var shortcutPanel: ShortcutPanel?
     private var token = UUID()
     private var askedForPermission = false
+    private(set) var captureEnabled = true
 
     func start() {
+        if UserDefaults.standard.object(forKey: "markshot.captureEnabled") != nil {
+            captureEnabled = UserDefaults.standard.bool(forKey: "markshot.captureEnabled")
+        }
         status.session = self
         status.install()
+        HotkeyCenter.shared.setArmed(captureEnabled)
         HotkeyCenter.shared.onFire = { [weak self] in
-            self?.captureRegion()
+            guard let self, self.captureEnabled else { return }
+            self.captureRegion()
         }
         HotkeyCenter.shared.start()
+        CtrlClipboard.shared.onStatusChange = { [weak self] in
+            self?.status.reload()
+            KeyProbe.shared.refreshStatus()
+        }
+        CtrlClipboard.shared.applySavedPreference()
         let args = CommandLine.arguments
         if args.contains("--preview") {
             present(Shot.preview(), on: NSScreen.main ?? NSScreen.screens[0])
         } else if args.contains("--preview-selection") {
             beginSelection(synthetic: true)
+        } else if args.contains("--key-test") || !CtrlClipboard.shared.tapIsRunning {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                KeyProbe.shared.show()
+            }
         } else if !UserDefaults.standard.bool(forKey: "markshot.didWelcome") {
             UserDefaults.standard.set(true, forKey: "markshot.didWelcome")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
@@ -69,10 +84,12 @@ final class Session: NSObject {
     }
 
     @objc func captureRegion() {
+        guard captureEnabled else { return }
         beginSelection(synthetic: false)
     }
 
     @objc func captureFullScreen() {
+        guard captureEnabled else { return }
         let my = UUID()
         token = my
         guard ensurePermission() else { return }
@@ -113,6 +130,32 @@ final class Session: NSObject {
     @objc func openPermissions() {
         _ = Permissions.request()
         Permissions.openSettings()
+    }
+
+    @objc func toggleCapture() {
+        captureEnabled.toggle()
+        UserDefaults.standard.set(captureEnabled, forKey: "markshot.captureEnabled")
+        HotkeyCenter.shared.setArmed(captureEnabled)
+        status.setCaptureEnabled(captureEnabled)
+        guard !captureEnabled else { return }
+        NSApp.setActivationPolicy(.accessory)
+        token = UUID()
+        selection?.teardown()
+        selection = nil
+        dismissEditor()
+        status.setIcon(.idle)
+    }
+
+    @objc func toggleCtrlCV() {
+        CtrlClipboard.shared.toggle()
+    }
+
+    @objc func openAccessibility() {
+        CtrlClipboard.shared.promptAndOpenSettings()
+    }
+
+    @objc func showKeyProbe() {
+        KeyProbe.shared.show()
     }
 
     @objc func quit() {
@@ -241,10 +284,15 @@ final class StatusBar: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let captureItem = NSMenuItem(title: "Chụp vùng màn hình", action: #selector(Session.captureRegion), keyEquivalent: "")
     private let fullItem = NSMenuItem(title: "Chụp cả màn hình", action: #selector(Session.captureFullScreen), keyEquivalent: "")
+    private let captureToggle = NSMenuItem(title: "Bật chụp màn hình", action: #selector(Session.toggleCapture), keyEquivalent: "")
     private let shortcutItem = NSMenuItem(title: "Đổi phím tắt…", action: #selector(Session.editShortcut), keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "Mở khi đăng nhập", action: #selector(Session.toggleLogin), keyEquivalent: "")
+    private let ctrlItem = NSMenuItem(title: "Ctrl+C / Ctrl+V để chép và dán", action: #selector(Session.toggleCtrlCV), keyEquivalent: "")
+    private let accessibilityItem = NSMenuItem(title: "Cần quyền Điều khiển…", action: #selector(Session.openAccessibility), keyEquivalent: "")
+    private let keyTestItem = NSMenuItem(title: "Thử bàn phím…", action: #selector(Session.showKeyProbe), keyEquivalent: "")
     private let permissionItem = NSMenuItem(title: "Chưa có quyền ghi màn hình…", action: #selector(Session.openPermissions), keyEquivalent: "")
     private var successTimer: Timer?
+    private var captureEnabled = true
 
     func install() {
         let menu = NSMenu()
@@ -260,22 +308,42 @@ final class StatusBar: NSObject, NSMenuDelegate {
         permissionItem.target = session
         menu.addItem(permissionItem)
         menu.addItem(.separator())
+        captureToggle.target = session
         captureItem.target = session
         fullItem.target = session
         shortcutItem.target = session
         loginItem.target = session
+        ctrlItem.target = session
+        accessibilityItem.target = session
+        keyTestItem.target = session
+        menu.addItem(captureToggle)
         menu.addItem(captureItem)
         menu.addItem(fullItem)
         menu.addItem(.separator())
         menu.addItem(shortcutItem)
         menu.addItem(loginItem)
         menu.addItem(.separator())
+        menu.addItem(ctrlItem)
+        menu.addItem(keyTestItem)
+        menu.addItem(accessibilityItem)
+        menu.addItem(.separator())
         let quit = NSMenuItem(title: "Thoát", action: #selector(Session.quit), keyEquivalent: "q")
         quit.keyEquivalentModifierMask = .command
         quit.target = session
         menu.addItem(quit)
         item.menu = menu
+        captureEnabled = session?.captureEnabled ?? true
         setIcon(.idle)
+        refresh()
+    }
+
+    func setCaptureEnabled(_ enabled: Bool) {
+        captureEnabled = enabled
+        item.button?.appearsDisabled = !enabled
+        refresh()
+    }
+
+    func reload() {
         refresh()
     }
 
@@ -289,10 +357,13 @@ final class StatusBar: NSObject, NSMenuDelegate {
         switch state {
         case .idle:
             applySymbol("camera.viewfinder")
+            item.button?.appearsDisabled = !captureEnabled
         case .busy:
             applySymbol("ellipsis.circle")
+            item.button?.appearsDisabled = false
         case .success:
             applySymbol("checkmark")
+            item.button?.appearsDisabled = false
             successTimer = Timer.scheduledTimer(withTimeInterval: 1.3, repeats: false) { [weak self] _ in
                 Task { @MainActor in self?.setIcon(.idle) }
             }
@@ -313,11 +384,29 @@ final class StatusBar: NSObject, NSMenuDelegate {
             captureItem.keyEquivalent = ""
             captureItem.title = "Chụp vùng màn hình (\(config.displayString))"
         }
+        let captureOn = session?.captureEnabled ?? captureEnabled
+        captureEnabled = captureOn
+        captureToggle.state = captureOn ? .on : .off
+        captureItem.isEnabled = captureOn
+        fullItem.isEnabled = captureOn
         shortcutItem.title = "Đổi phím tắt…    \(config.displayString)"
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        ctrlItem.state = CtrlClipboard.shared.isEnabled ? .on : .off
+        let ctrlReady = CtrlClipboard.shared.isEnabled && CtrlClipboard.shared.tapIsRunning
+        accessibilityItem.isHidden = !CtrlClipboard.shared.isEnabled || ctrlReady
+        accessibilityItem.title = CtrlClipboard.shared.isTrusted
+            ? "Chưa nghe được phím Ctrl…"
+            : "Cần quyền Điều khiển…"
         permissionItem.isHidden = Permissions.granted
-        let extra = Permissions.granted ? "" : " · chưa có quyền ghi màn hình"
-        item.button?.toolTip = "MarkShot đang chạy — \(config.displayString)\(extra)"
+        var extra = captureOn ? config.displayString : "chụp màn hình đang tắt"
+        if !Permissions.granted { extra += " · chưa có quyền ghi màn hình" }
+        if CtrlClipboard.shared.isEnabled, !ctrlReady {
+            extra += " · chưa có quyền Điều khiển"
+        }
+        item.button?.toolTip = "MarkShot đang chạy — \(extra)"
+        if item.button?.image != nil, successTimer == nil {
+            item.button?.appearsDisabled = !captureOn
+        }
     }
 
     private func applySymbol(_ name: String) {
